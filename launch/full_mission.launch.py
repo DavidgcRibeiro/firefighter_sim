@@ -26,4 +26,5 @@ def generate_launch_description():
              arguments=["-d", os.path.join(share, "launch", "mission.rviz")]),
         Node(package="firefighter_sim", executable="fire_camera",
              name="fire_camera", output="screen"),
+        Node(package="firefighter_sim", executable="fire_sensor", output="screen"),
     ])

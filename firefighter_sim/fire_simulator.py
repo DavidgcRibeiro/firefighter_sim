@@ -11,15 +11,15 @@ class FireSimulatorNode(Node):
     def __init__(self):
         super().__init__("fire_simulator")
 
-        # Parâmetros configuráveis do foco de incêndio e do raio de extinção
+        # Parametros configuraveis do foco de incendio e do raio de extincao
         self.declare_parameter("random_spawn", True)
         self.declare_parameter("fire_x", 5.0)
         self.declare_parameter("fire_y", 2.0)
         self.declare_parameter("fire_z", 0.0)
-        self.declare_parameter("spawn_min_x", -10.0)
-        self.declare_parameter("spawn_max_x", 10.0)
-        self.declare_parameter("spawn_min_y", -10.0)
-        self.declare_parameter("spawn_max_y", 10.0)
+        self.declare_parameter("spawn_min_x", -8.0)
+        self.declare_parameter("spawn_max_x", 8.0)
+        self.declare_parameter("spawn_min_y", -8.0)
+        self.declare_parameter("spawn_max_y", 8.0)
         self.declare_parameter("min_dist_from_base", 3.0)
         self.declare_parameter("initial_intensity", 100.0)
         self.declare_parameter("extinguish_radius", 2.5)
@@ -53,11 +53,9 @@ class FireSimulatorNode(Node):
         self.drone_pos = None
         self.dt = 0.2  # 5 Hz
 
-        # Publicadores do foco de incêndio e da intensidade restante
         self.fire_pos_pub = self.create_publisher(Point, "/fire/position", 10)
         self.fire_intensity_pub = self.create_publisher(Float32, "/fire/intensity", 10)
 
-        # Subscrição da odometria do drone para simular extinção por proximidade
         self.create_subscription(Odometry, drone_pose_topic, self.drone_pose_cb, 10)
 
         self.timer = self.create_timer(self.dt, self.step)
@@ -67,14 +65,11 @@ class FireSimulatorNode(Node):
         )
 
     def _sample_fire_xy(self, min_x, max_x, min_y, max_y, min_dist_from_base):
-        # Tenta várias amostras válidas fora do raio de exclusão à volta de (0, 0)
         for _ in range(200):
             x = random.uniform(min_x, max_x)
             y = random.uniform(min_y, max_y)
             if math.hypot(x, y) >= min_dist_from_base:
                 return x, y
-
-        # Fallback caso a caixa seja toda mais pequena que min_dist_from_base
         return random.uniform(min_x, max_x), random.uniform(min_y, max_y)
 
     def drone_pose_cb(self, msg: Odometry):
@@ -85,13 +80,14 @@ class FireSimulatorNode(Node):
         )
 
     def step(self):
-        # Se houver posição do drone, calcula distância horizontal até ao foco de incêndio
+        # Distancia 3D: o drone so apaga quando desce ate ao fogo
         if self.drone_pos is not None and self.intensity > 0.0:
             dx = self.drone_pos[0] - self.fire_x
             dy = self.drone_pos[1] - self.fire_y
-            dist_xy = math.hypot(dx, dy)
+            dz = self.drone_pos[2] - self.fire_z
+            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
 
-            if dist_xy <= self.extinguish_radius:
+            if dist <= self.extinguish_radius:
                 self.intensity = max(
                     0.0, self.intensity - self.extinguish_rate * self.dt
                 )
@@ -108,7 +104,8 @@ class FireSimulatorNode(Node):
 
         status = "EXTINTO" if self.intensity <= 0.0 else f"{self.intensity:.1f}%"
         self.get_logger().info(
-            f"Foco ({self.fire_x:.2f}, {self.fire_y:.2f}) -> {status}"
+            f"Foco ({self.fire_x:.2f}, {self.fire_y:.2f}) -> {status}",
+            throttle_duration_sec=1.0,
         )
 
 
@@ -121,4 +118,9 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -11,9 +11,13 @@ class FakeDroneNode(Node):
         super().__init__("fake_drone")
         self.declare_parameter("speed", 2.0)
         self.declare_parameter("yaw_rate", 1.2)
+        # Acima deste erro de orientacao (rad) o drone roda no sitio
+        # e so sobe/desce, sem avancar na horizontal
+        self.declare_parameter("yaw_tolerance", 0.35)
         self.declare_parameter("frame_id", "uav1/fixed_origin")
         self.speed = float(self.get_parameter("speed").value)
         self.yaw_rate = float(self.get_parameter("yaw_rate").value)
+        self.yaw_tol = float(self.get_parameter("yaw_tolerance").value)
         self.frame_id = str(self.get_parameter("frame_id").value)
 
         self.pos = [0.0, 0.0, 1.5]
@@ -36,12 +40,17 @@ class FakeDroneNode(Node):
 
     def step(self):
         if self.target is not None:
+            diff = wrap(self.target_yaw - self.yaw)
+
             d = [t - p for t, p in zip(self.target, self.pos)]
+            if abs(diff) > self.yaw_tol:
+                d[0] = 0.0
+                d[1] = 0.0
             dist = math.sqrt(sum(c * c for c in d))
             if dist > 1e-6:
                 k = min(1.0, self.speed * self.dt / dist)
                 self.pos = [p + c * k for p, c in zip(self.pos, d)]
-            diff = wrap(self.target_yaw - self.yaw)
+
             lim = self.yaw_rate * self.dt
             self.yaw = wrap(self.yaw + max(-lim, min(lim, diff)))
 
@@ -71,3 +80,7 @@ def main(args=None):
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
