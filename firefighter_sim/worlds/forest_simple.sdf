@@ -1,0 +1,173 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="forest_simple">
+    <physics name="1ms" type="ode">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <light name="sun" type="directional">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 20 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.5 0.5 -1</direction>
+    </light>
+
+    <!-- Chao plano -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.25 0.5 0.2 1</ambient>
+            <diffuse>0.25 0.5 0.2 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Arvore 1: (3.0, 1.0), altura 4.0m, raio 0.5m -->
+    <model name="tree_1">
+      <static>true</static>
+      <pose>3.0 1.0 0 0 0 0</pose>
+      <link name="trunk_and_crown">
+        <pose>0 0 2.0 0 0 0</pose>
+        <collision name="collision">
+          <geometry>
+            <cylinder>
+              <radius>0.5</radius>
+              <length>4.0</length>
+            </cylinder>
+          </geometry>
+        </collision>
+        <visual name="trunk">
+          <pose>0 0 -1.0 0 0 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>0.2</radius>
+              <length>2.0</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.4 0.22 0.08 1</ambient>
+            <diffuse>0.4 0.22 0.08 1</diffuse>
+          </material>
+        </visual>
+        <visual name="crown">
+          <pose>0 0 0.75 0 0 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>0.9</radius>
+              <length>2.5</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.1 0.45 0.12 1</ambient>
+            <diffuse>0.1 0.45 0.12 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Arvore 2: (7.0, -2.0), altura 5.0m, raio 0.6m -->
+    <model name="tree_2">
+      <static>true</static>
+      <pose>7.0 -2.0 0 0 0 0</pose>
+      <link name="link">
+        <pose>0 0 2.5 0 0 0</pose>
+        <collision name="collision">
+          <geometry>
+            <cylinder>
+              <radius>0.6</radius>
+              <length>5.0</length>
+            </cylinder>
+          </geometry>
+        </collision>
+        <visual name="trunk">
+          <pose>0 0 -1.25 0 0 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>0.22</radius>
+              <length>2.5</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.4 0.22 0.08 1</ambient>
+            <diffuse>0.4 0.22 0.08 1</diffuse>
+          </material>
+        </visual>
+        <visual name="crown">
+          <pose>0 0 1.0 0 0 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>1.0</radius>
+              <length>3.0</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.12 0.5 0.14 1</ambient>
+            <diffuse>0.12 0.5 0.14 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Arvore 3: (-4.0, 4.0), altura 4.5m, raio 0.5m -->
+    <model name="tree_3">
+      <static>true</static>
+      <pose>-4.0 4.0 0 0 0 0</pose>
+      <link name="link">
+        <pose>0 0 2.25 0 0 0</pose>
+        <collision name="collision">
+          <geometry>
+            <cylinder>
+              <radius>0.5</radius>
+              <length>4.5</length>
+            </cylinder>
+          </geometry>
+        </collision>
+        <visual name="trunk">
+          <pose>0 0 -1.125 0 0 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>0.2</radius>
+              <length>2.25</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.4 0.22 0.08 1</ambient>
+            <diffuse>0.4 0.22 0.08 1</diffuse>
+          </material>
+        </visual>
+        <visual name="crown">
+          <pose>0 0 0.875 0 0 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>0.95</radius>
+              <length>2.75</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.08 0.42 0.1 1</ambient>
+            <diffuse>0.08 0.42 0.1 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>
