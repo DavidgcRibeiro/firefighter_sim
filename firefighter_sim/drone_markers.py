@@ -3,7 +3,7 @@ import rclpy
 from geometry_msgs.msg import Point
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from std_msgs.msg import Float32
+from std_msgs.msg import Bool, Float32
 from visualization_msgs.msg import Marker, MarkerArray
 
 
@@ -73,10 +73,12 @@ class DroneMarkersNode(Node):
         self.fire_pos = None
         self.fire_intensity = 0.0
         self.anim_phase = 0.0
+        self.extinguishing = False
 
         self.create_subscription(Odometry, odom_topic, self.odom_cb, 10)
         self.create_subscription(Point, "/fire/position", self.fire_pos_cb, 10)
         self.create_subscription(Float32, "/fire/intensity", self.fire_intensity_cb, 10)
+        self.create_subscription(Bool, "/fire/extinguishing", self.extinguishing_cb, 10)
 
         self.pub = self.create_publisher(MarkerArray, "/uav1/drone_markers", 10)
         self.timer = self.create_timer(0.05, self.publish_drone)
@@ -89,6 +91,9 @@ class DroneMarkersNode(Node):
 
     def fire_intensity_cb(self, msg: Float32):
         self.fire_intensity = float(msg.data)
+        
+    def extinguishing_cb(self, msg: Bool):
+        self.extinguishing = bool(msg.data)
 
     def _make_marker(
         self, stamp, ns, m_id, m_type, pos, scale, rgba,
@@ -283,16 +288,11 @@ class DroneMarkersNode(Node):
             arms_marker.points.append(_point(rx, ry, rz))
         arr.markers.append(arms_marker)
 
-        # 6. Animação de descarga de água sobre o fogo ativo
-        spraying = False
-        if self.fire_pos is not None and self.fire_intensity > 0.0:
-            dx = p.x - self.fire_pos[0]
-            dy = p.y - self.fire_pos[1]
-            dz = p.z - self.fire_pos[2]
-            if math.sqrt(dx * dx + dy * dy + dz * dz) <= self.extinguish_radius:
-                spraying = True
+        # 6. Animação de descarga de água: ligada quando o simulador diz que o drone está a apagar
+        spraying = self.extinguishing and self.fire_intensity > 0.0
 
-        jet_h = max(0.35, p.z - 0.06)
+        fire_z = self.fire_pos[2] if self.fire_pos is not None else 0.0
+        jet_h = max(0.35, p.z - fire_z - 0.06)
 
         # Jato central translúcido a sair do tanque debaixo do drone
         arr.markers.append(
@@ -310,7 +310,7 @@ class DroneMarkersNode(Node):
         )
 
         # Gotículas de água animadas a cair em espiral até ao solo
-        num_drops = 14
+        num_drops = 15
         for i in range(num_drops):
             t = ((self.anim_phase * 0.32) + (i / float(num_drops))) % 1.0
             drop_z = p.z - 0.08 * s - t * jet_h

@@ -30,11 +30,13 @@ class FireSensorNode(Node):
 
         self.fire_pos = None
         self.fire_intensity = 0.0
+        self.fire_size = None
         self.drone_pos = None
         self.drone_yaw = 0.0
 
         self.create_subscription(Point, "/fire/position", self.fire_pos_cb, 10)
         self.create_subscription(Float32, "/fire/intensity", self.fire_int_cb, 10)
+        self.create_subscription(Float32, "/fire/size", self.fire_size_cb, 10)
         self.create_subscription(
             Odometry, "/uav1/estimation_manager/odom_main", self.odom_cb, 10)
         self.det_pub = self.create_publisher(
@@ -43,6 +45,8 @@ class FireSensorNode(Node):
             PointStamped, "/uav1/fire_sensor/smoke", 10)
         self.int_pub = self.create_publisher(
             Float32, "/uav1/fire_sensor/intensity", 10)
+        self.size_pub = self.create_publisher(
+            Float32, "/uav1/fire_sensor/size", 10)
         self.fov_pub = self.create_publisher(Marker, "/uav1/fire_sensor/fov", 10)
         self.create_timer(0.1, self.step)
         self.get_logger().info("FireSensor ativo: camara a 45 graus, fogo + fumo.")
@@ -52,6 +56,9 @@ class FireSensorNode(Node):
 
     def fire_int_cb(self, msg):
         self.fire_intensity = float(msg.data)
+
+    def fire_size_cb(self, msg):
+        self.fire_size = float(msg.data)
 
     def odom_cb(self, msg):
         p = msg.pose.pose.position
@@ -80,6 +87,11 @@ class FireSensorNode(Node):
                 if self.fire_intensity > 0.0:
                     fire_seen = True
                     self.det_pub.publish(self.point_msg(fx, fy, fz))
+                    # A camara tambem estima o tamanho (raio) do fogo
+                    if self.fire_size is not None:
+                        size = Float32()
+                        size.data = float(self.fire_size)
+                        self.size_pub.publish(size)
             if self.fire_intensity > 0.0:
                 for k in (0.5, 1.5, 3.0, 4.5):
                     if self.cam.visible(cam, yaw, (fx, fy, fz + k), SMOKE_RANGE):

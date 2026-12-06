@@ -4,7 +4,7 @@ import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Point
 from nav_msgs.msg import Odometry
-from std_msgs.msg import Float32
+from std_msgs.msg import Bool, Float32
 
 
 class FireSimulatorNode(Node):
@@ -20,10 +20,17 @@ class FireSimulatorNode(Node):
         self.declare_parameter("spawn_max_x", 8.0)
         self.declare_parameter("spawn_min_y", -8.0)
         self.declare_parameter("spawn_max_y", 8.0)
-        self.declare_parameter("min_dist_from_base", 3.0)
         self.declare_parameter("initial_intensity", 100.0)
+        self.declare_parameter("min_dist_from_base", 3.0)
+        # Raio horizontal em que o agente extintor atinge o fogo (m)
         self.declare_parameter("extinguish_radius", 2.5)
+        # Altura maxima acima do fogo a partir da qual ainda consegue apagar (m)
+        self.declare_parameter("extinguish_height", 40.0)
         self.declare_parameter("extinguish_rate", 15.0)  # % por segundo dentro do raio
+        # Crescimento do fogo: nasce pequeno e vai aumentando ate max_size
+        self.declare_parameter("initial_size", 0.5)   # raio inicial (m)
+        self.declare_parameter("growth_rate", 0.1)    # m/s
+        self.declare_parameter("max_size", 10.0)      # raio maximo (m)
         self.declare_parameter(
             "drone_pose_topic", "/uav1/estimation_manager/odom_main"
         )
@@ -47,21 +54,29 @@ class FireSimulatorNode(Node):
 
         self.intensity = float(self.get_parameter("initial_intensity").value)
         self.extinguish_radius = float(self.get_parameter("extinguish_radius").value)
+        self.extinguish_height = float(self.get_parameter("extinguish_height").value)
         self.extinguish_rate = float(self.get_parameter("extinguish_rate").value)
+        self.size = float(self.get_parameter("initial_size").value)
+        self.growth_rate = float(self.get_parameter("growth_rate").value)
+        self.max_size = float(self.get_parameter("max_size").value)
         drone_pose_topic = str(self.get_parameter("drone_pose_topic").value)
 
         self.drone_pos = None
+        self.extinguishing = False
         self.dt = 0.2  # 5 Hz
 
         self.fire_pos_pub = self.create_publisher(Point, "/fire/position", 10)
         self.fire_intensity_pub = self.create_publisher(Float32, "/fire/intensity", 10)
+        self.fire_size_pub = self.create_publisher(Float32, "/fire/size", 10)
+        self.extinguishing_pub = self.create_publisher(Bool, "/fire/extinguishing", 10)
 
         self.create_subscription(Odometry, drone_pose_topic, self.drone_pose_cb, 10)
 
         self.timer = self.create_timer(self.dt, self.step)
         self.get_logger().info(
             f"FireSimulator ativo em ({self.fire_x:.2f}, {self.fire_y:.2f}, {self.fire_z:.2f}) "
-            f"com intensidade inicial {self.intensity:.1f}% (random_spawn={random_spawn})"
+            f"com intensidade inicial {self.intensity:.1f}%, raio inicial {self.size:.2f} m, "
+            f"crescimento {self.growth_rate:.2f} m/s (random_spawn={random_spawn})"
         )
 
     def _sample_fire_xy(self, min_x, max_x, min_y, max_y, min_dist_from_base):
@@ -80,17 +95,26 @@ class FireSimulatorNode(Node):
         )
 
     def step(self):
-        # Distancia 3D: o drone so apaga quando desce ate ao fogo
+        # O drone apaga por cima do fogo: dentro do raio horizontal e abaixo
+        # da altura maxima do agente extintor
+        in_range = False
         if self.drone_pos is not None and self.intensity > 0.0:
             dx = self.drone_pos[0] - self.fire_x
             dy = self.drone_pos[1] - self.fire_y
             dz = self.drone_pos[2] - self.fire_z
-            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+            dxy = math.hypot(dx, dy)
+            in_range = (dxy <= self.extinguish_radius
+                        and dz <= self.extinguish_height)
 
-            if dist <= self.extinguish_radius:
-                self.intensity = max(
-                    0.0, self.intensity - self.extinguish_rate * self.dt
-                )
+        if in_range:
+            self.intensity = max(
+                0.0, self.intensity - self.extinguish_rate * self.dt
+            )
+        elif self.intensity > 0.0:
+            # O fogo so cresce enquanto nao estiver a ser combatido
+            self.size = min(self.max_size, self.size + self.growth_rate * self.dt)
+
+        self.extinguishing = in_range
 
         pos_msg = Point()
         pos_msg.x = float(self.fire_x)
@@ -102,9 +126,16 @@ class FireSimulatorNode(Node):
         intensity_msg.data = float(self.intensity)
         self.fire_intensity_pub.publish(intensity_msg)
 
+        size_msg = Float32()
+        size_msg.data = float(self.size)
+        self.fire_size_pub.publish(size_msg)
+
+        self.extinguishing_pub.publish(Bool(data=bool(self.extinguishing)))
+
         status = "EXTINTO" if self.intensity <= 0.0 else f"{self.intensity:.1f}%"
         self.get_logger().info(
-            f"Foco ({self.fire_x:.2f}, {self.fire_y:.2f}) -> {status}",
+            f"Foco ({self.fire_x:.2f}, {self.fire_y:.2f}) -> {status}, "
+            f"raio={self.size:.2f} m",
             throttle_duration_sec=1.0,
         )
 

@@ -3,7 +3,7 @@ import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import PointStamped, PoseStamped
-from std_msgs.msg import Float32
+from std_msgs.msg import Float32, String
 from firefighter_sim.fire_vision import quat_from_yaw
 
 try:
@@ -27,6 +27,20 @@ class FirefighterMissionNode(Node):
             "lane_spacing": 5.0,
             "home_x": 0.0, "home_y": 0.0, "home_z": 1.5,
             "extinguish_timeout": 300.0,
+            # Se o raio do fogo for maior que isto, o drone nao ataca:
+            # avisa e volta a base
+            "max_fightable_size": 4.0,
+            # Altura de combate: o drone fica acima do pico das chamas.
+            # pico das chamas ~= flame_height_per_m * raio do fogo
+            # (com HEIGHT_GAIN=1.6 no fire_markers: ~3.9; com 1.0: ~2.5)
+            "flame_height_per_m": 4.0,
+            "hover_margin": 1.0,   # folga acima do pico (m)
+            # A altitude de aproximacao e fixada na deteção a partir do tamanho
+            # do fogo nessa altura + esta folga de crescimento (raio, em m)
+            "approach_growth_margin": 1.5,
+            # Distancia horizontal ao fogo a partir da qual deixa de aproximar
+            # e passa a ir para a altura de combate
+            "engage_radius": 1.5,
         }
         for k, v in defaults.items():
             self.declare_parameter(k, v)
@@ -43,6 +57,11 @@ class FirefighterMissionNode(Node):
         self.arrival = g("arrival_threshold")
         self.lost_timeout = g("lost_timeout")
         self.extinguish_timeout = g("extinguish_timeout")
+        self.max_fightable = g("max_fightable_size")
+        self.flame_per_m = g("flame_height_per_m")
+        self.hover_margin = g("hover_margin")
+        self.approach_margin = g("approach_growth_margin")
+        self.engage_radius = g("engage_radius")
         self.home = (g("home_x"), g("home_y"), g("home_z"))
         self.patrol = self.build_patrol(
             g("x_min"), g("x_max"), g("y_min"), g("y_max"), g("lane_spacing"))
@@ -52,6 +71,9 @@ class FirefighterMissionNode(Node):
         self.drone_pos = None
         self.fire_est = None
         self.fire_locked = False
+        self.hover_locked = None     # altura de combate fixada ao chegar
+        self.approach_alt = None     # altitude de aproximacao (fixada na deteção)
+        self.engaged = False         # ja esta junto ao fogo
         self.yaw_cmd = 0.0
         self.last_detect = None
         self._last_sent_goal = None
@@ -60,12 +82,18 @@ class FirefighterMissionNode(Node):
         self.reading_t = 0.0
         self.true_intensity = None   # intensidade publicada pelo simulador
         self.true_t = 0.0
+        self.size_reading = None     # tamanho estimado pela camara
+        self.size_reading_t = 0.0
+        self.true_size = None        # tamanho publicado pelo simulador
+        self.true_size_t = 0.0
+        self.last_size = None        # ultimo tamanho conhecido
         self.extinguish_start = None
 
         self.goto_client = (
             self.create_client(Vec4, "/uav1/control_manager/goto") if Vec4 else None)
         self.goal_pub = self.create_publisher(
             PoseStamped, str(self.get_parameter("goal_pose_topic").value), 10)
+        self.warning_pub = self.create_publisher(String, "/fire/warning", 10)
         self.create_subscription(
             PointStamped, str(self.get_parameter("detection_topic").value),
             self.detection_cb, 10)
@@ -76,9 +104,14 @@ class FirefighterMissionNode(Node):
             Float32, "/uav1/fire_sensor/intensity", self.reading_cb, 10)
         self.create_subscription(
             Float32, "/fire/intensity", self.true_cb, 10)
+        self.create_subscription(
+            Float32, "/uav1/fire_sensor/size", self.size_reading_cb, 10)
+        self.create_subscription(
+            Float32, "/fire/size", self.true_size_cb, 10)
         self.create_timer(0.2, self.step)
         self.get_logger().info(
-            f"Missao iniciada: ronda com {len(self.patrol)} waypoints a {self.patrol_h} m.")
+            f"Missao iniciada: ronda com {len(self.patrol)} waypoints a {self.patrol_h} m. "
+            f"Limite de fogo combatível: raio {self.max_fightable:.1f} m.")
 
     def build_patrol(self, x0, x1, y0, y1, spacing):
         pts, y, forward = [], y0, True
@@ -100,6 +133,14 @@ class FirefighterMissionNode(Node):
     def true_cb(self, msg):
         self.true_intensity = float(msg.data)
         self.true_t = self.now()
+
+    def size_reading_cb(self, msg):
+        self.size_reading = float(msg.data)
+        self.size_reading_t = self.now()
+
+    def true_size_cb(self, msg):
+        self.true_size = float(msg.data)
+        self.true_size_t = self.now()
 
     def detection_cb(self, msg):
         self.last_detect = self.now()
@@ -124,14 +165,57 @@ class FirefighterMissionNode(Node):
             return self.true_intensity
         return None
 
-    def route_to(self, final, tol=0.5):
+    def current_size(self, now):
+        # Camara primeiro; se o fogo nao estiver no campo de visao
+        # (por exemplo, mesmo por baixo do drone), usa o valor do simulador
+        size = None
+        if self.size_reading is not None and now - self.size_reading_t < 1.0:
+            size = self.size_reading
+        elif self.true_size is not None and now - self.true_size_t < 1.0:
+            size = self.true_size
+        if size is not None:
+            self.last_size = size
+        return size
+
+    def hover_target(self, now):
+        """Altura (acima do chao do fogo) a que o drone combate: um pouco
+        acima do pico das chamas, nunca abaixo de hover_height."""
+        size = self.current_size(now)
+        if size is None:
+            size = self.last_size if self.last_size is not None else 0.0
+        return max(self.hover_h, self.flame_per_m * size + self.hover_margin)
+
+    def fire_too_big(self, now):
+        """Verifica o tamanho do fogo em todos os ciclos desde que e detetado
+        ate o drone ficar por cima dele. Como o fogo continua a crescer
+        durante a aproximacao, o drone pode desistir a qualquer momento, antes
+        de chegar la. Se for demasiado grande, publica um aviso e devolve True."""
+        if self.fire_est is None:
+            return False
+        fx, fy, _ = self.fire_est
+        size = self.current_size(now)
+        if size is None:
+            return False  # sem leitura valida: tenta outra vez no proximo ciclo
+        if size <= self.max_fightable:
+            return False
+        text = (f"AVISO: fogo demasiado grande (raio {size:.1f} m > "
+                f"{self.max_fightable:.1f} m) em ({fx:.1f}, {fy:.1f}). "
+                f"Sem condicoes para combater. A regressar a base.")
+        self.get_logger().warn(text)
+        self.warning_pub.publish(String(data=text))
+        return True
+
+    def route_to(self, final, tol=0.5, cruise_min=0.0):
         """Sobe na vertical, cruza a altitude segura, desce na vertical."""
         px, py, pz = self.drone_pos
+        # Se o destino for mais alto que a altitude segura (fogo grande),
+        # cruza ja a essa altura
+        cruise = max(self.safe_h, final[2], cruise_min)
         if math.hypot(final[0] - px, final[1] - py) <= tol:
             return final
-        if pz < self.safe_h - 0.3:
-            return (px, py, self.safe_h)
-        return (final[0], final[1], self.safe_h)
+        if pz < cruise - 0.3:
+            return (px, py, cruise)
+        return (final[0], final[1], cruise)
 
     def step(self):
         if self.drone_pos is None:
@@ -147,7 +231,14 @@ class FirefighterMissionNode(Node):
             if detected:
                 self.state = EXTINGUISH
                 self.extinguish_start = now
-                self.get_logger().info("Fogo detetado! Ronda interrompida, a aproximar.")
+                size = self.current_size(now)
+                if size is None:
+                    size = self.last_size if self.last_size is not None else 0.0
+                size = min(size + self.approach_margin, self.max_fightable)
+                self.approach_alt = self.flame_per_m * size + self.hover_margin
+                self.get_logger().info(
+                    "Fogo detetado! Ronda interrompida, a aproximar "
+                    f"(altitude de aproximacao {self.approach_alt:.1f} m).")
             else:
                 wp = self.patrol[self.wp_idx]
                 if math.dist(self.drone_pos, wp) <= self.arrival:
@@ -161,14 +252,34 @@ class FirefighterMissionNode(Node):
                     target = self.route_to(wp)
                     aim = wp
 
+        # Fogo demasiado grande (na deteção ou durante a aproximação):
+        # avisa e volta a base sem chegar a ir para cima dele
+        if (self.state == EXTINGUISH and not self.fire_locked
+                and self.fire_too_big(now)):
+            self.state = RETURN_HOME
+
         if self.state == EXTINGUISH:
             fx, fy, fz = self.fire_est
-            final = (fx, fy, fz + self.hover_h)
-            target = self.route_to(final)
+            # Na aproximacao a altura acompanha o tamanho do fogo; ao chegar
+            # fica fixa, para o drone nao continuar a subir enquanto apaga
+            h = (self.hover_locked if self.hover_locked is not None
+                 else self.hover_target(now))
+            final = (fx, fy, fz + h)
+            # Aproximacao em diagonal: sobe a caminho do fogo, em vez de subir
+            # tudo primeiro. Nunca fica abaixo da altitude segura.
+            hdist = math.hypot(self.drone_pos[0] - fx, self.drone_pos[1] - fy)
+            if hdist <= self.engage_radius:
+                self.engaged = True
+            if self.fire_locked or self.engaged:
+                # Junto ao fogo: vai para a altura de combate e mantem-se
+                target = final
+            else:
+                target = (fx, fy, max(self.safe_h, fz + self.approach_alt))
             aim = final
             over = math.dist(self.drone_pos, final) <= 0.5
             if over:
                 self.fire_locked = True
+                self.hover_locked = h
             intensity = self.current_intensity(now)
             fire_out = intensity is not None and intensity <= 0.0
             timeout = now - self.extinguish_start > self.extinguish_timeout

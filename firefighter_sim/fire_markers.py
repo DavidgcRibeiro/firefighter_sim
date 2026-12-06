@@ -15,6 +15,13 @@ LAYERS = [
     (3, 0.12, 0.14, 1.0, (1.00, 0.85, 0.20, 1.00), (1.00, 1.00, 0.70, 0.50)),
 ]
 
+# Raio (m) a que o desenho original (s = 1) corresponde
+REF_RADIUS = 0.85
+
+# As chamas crescem mais em altura do que em largura
+# (flame_height_per_m = 4.0 na missao corresponde a 1.6)
+HEIGHT_GAIN = 1.6
+
 
 class FireMarkersNode(Node):
     def __init__(self):
@@ -23,10 +30,12 @@ class FireMarkersNode(Node):
         self.frame_id = str(self.get_parameter("frame_id").value)
         self.fire_pos = None
         self.fire_intensity = 0.0
+        self.fire_size = REF_RADIUS   # sem /fire/size, desenha como antes
         self.phase = 0.0
 
         self.create_subscription(Point, "/fire/position", self.fire_pos_cb, 10)
         self.create_subscription(Float32, "/fire/intensity", self.fire_int_cb, 10)
+        self.create_subscription(Float32, "/fire/size", self.fire_size_cb, 10)
         self.pub = self.create_publisher(MarkerArray, "/fire/markers", 10)
         self.create_timer(0.1, self.publish_fire)
         self.get_logger().info(f"FireMarkers ativo no frame '{self.frame_id}'.")
@@ -36,6 +45,9 @@ class FireMarkersNode(Node):
 
     def fire_int_cb(self, msg):
         self.fire_intensity = max(0.0, float(msg.data))
+
+    def fire_size_cb(self, msg):
+        self.fire_size = max(0.05, float(msg.data))
 
     def publish_fire(self):
         array, stamp = MarkerArray(), self.get_clock().now().to_msg()
@@ -49,7 +61,10 @@ class FireMarkersNode(Node):
             return
 
         x, y, z = self.fire_pos
-        s = max(0.15, min(1.0, self.fire_intensity / 100.0))
+        # Tamanho: cresce com o raio do fogo. Intensidade: encolhe-o ao apagar.
+        size_scale = self.fire_size / REF_RADIUS
+        inten = max(0.15, min(1.0, self.fire_intensity / 100.0))
+        s = max(0.1, size_scale * inten)
         self.phase += 0.35
         ph = self.phase
         life = Duration(seconds=0.4).to_msg()
@@ -81,7 +96,7 @@ class FireMarkersNode(Node):
                 a = 2 * math.pi * i / n + li * 0.6
                 flick = (0.75 + 0.25 * math.sin(ph * 1.7 + i * 2.1 + li)
                          + 0.10 * math.sin(ph * 3.3 + i))
-                hi = h * s * flick
+                hi = h * s * HEIGHT_GAIN * flick
                 lean = (0.15 * hi * math.sin(ph * 0.9 + i),
                         0.15 * hi * math.cos(ph * 1.1 + i))
                 add_cone(pts, cols, x + ring * s * math.cos(a), y + ring * s * math.sin(a),
@@ -107,7 +122,7 @@ class FireMarkersNode(Node):
             d = (0.5 + 1.6 * t) * (0.5 + 0.5 * s)
             sm = make_marker(self.frame_id, stamp, "smoke", 0, Marker.SPHERE)
             set_pos(sm, x + 0.15 * math.sin(ph * 0.2 + k * 1.7) + t * 0.4, y,
-                    z + 1.4 * s + t * 3.2)
+                    z + 1.4 * s * HEIGHT_GAIN + t * 3.2)
             set_scale(sm, d, d, d)
             set_color(sm, 0.25, 0.25, 0.25, 0.35 * (1.0 - t))
             add(sm)
