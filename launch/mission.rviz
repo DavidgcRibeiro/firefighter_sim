@@ -1,0 +1,39 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Enabled: true
+      Name: Grid
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Floresta
+      Topic:
+        Value: /forest/markers
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Fogo
+      Topic:
+        Value: /fire/markers
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Drone
+      Topic:
+        Value: /uav1/drone_markers
+    - Class: rviz_default_plugins/Marker
+      Enabled: true
+      Name: Campo de visao da camara
+      Topic:
+        Value: /uav1/fire_sensor/fov
+  Enabled: true
+  Global Options:
+    Fixed Frame: uav1/fixed_origin
+  Name: root
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 22
+      Pitch: 0.8
+      Yaw: 0.8

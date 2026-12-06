@@ -4,7 +4,7 @@
   <name>firefighter_sim</name>
   <version>0.0.0</version>
   <description>TODO: Package description</description>
-  <maintainer email="david@todo.todo">david</maintainer>
+  <maintainer email="tomas@todo.todo">tomas</maintainer>
   <license>TODO: License declaration</license>
 
   <depend>rclpy</depend>
