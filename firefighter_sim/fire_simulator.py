@@ -20,14 +20,15 @@ class FireSimulatorNode(Node):
         self.declare_parameter("spawn_max_x", 8.0)
         self.declare_parameter("spawn_min_y", -8.0)
         self.declare_parameter("spawn_max_y", 8.0)
-        self.declare_parameter("initial_intensity", 100.0)
         self.declare_parameter("min_dist_from_base", 3.0)
+        self.declare_parameter("initial_intensity", 100.0)
         # Raio horizontal em que o agente extintor atinge o fogo (m)
         self.declare_parameter("extinguish_radius", 2.5)
         # Altura maxima acima do fogo a partir da qual ainda consegue apagar (m)
         self.declare_parameter("extinguish_height", 40.0)
         self.declare_parameter("extinguish_rate", 15.0)  # % por segundo dentro do raio
         # Crescimento do fogo: nasce pequeno e vai aumentando ate max_size
+        self.declare_parameter("spawn_delay", 7.0)    # s ate o fogo aparecer
         self.declare_parameter("initial_size", 0.5)   # raio inicial (m)
         self.declare_parameter("growth_rate", 0.1)    # m/s
         self.declare_parameter("max_size", 10.0)      # raio maximo (m)
@@ -56,6 +57,9 @@ class FireSimulatorNode(Node):
         self.extinguish_radius = float(self.get_parameter("extinguish_radius").value)
         self.extinguish_height = float(self.get_parameter("extinguish_height").value)
         self.extinguish_rate = float(self.get_parameter("extinguish_rate").value)
+        self.spawn_delay = float(self.get_parameter("spawn_delay").value)
+        self.start_time = self.get_clock().now()
+        self.spawned = False
         self.size = float(self.get_parameter("initial_size").value)
         self.growth_rate = float(self.get_parameter("growth_rate").value)
         self.max_size = float(self.get_parameter("max_size").value)
@@ -95,6 +99,16 @@ class FireSimulatorNode(Node):
         )
 
     def step(self):
+        # Antes de spawn_delay segundos o fogo ainda nao existe: nao publica
+        # nada, por isso sensor, markers e missao nao o veem, e nao cresce
+        if not self.spawned:
+            elapsed = (self.get_clock().now() - self.start_time).nanoseconds * 1e-9
+            if elapsed < self.spawn_delay:
+                return
+            self.spawned = True
+            self.get_logger().info(
+                f"Fogo a nascer em ({self.fire_x:.2f}, {self.fire_y:.2f}).")
+
         # O drone apaga por cima do fogo: dentro do raio horizontal e abaixo
         # da altura maxima do agente extintor
         in_range = False

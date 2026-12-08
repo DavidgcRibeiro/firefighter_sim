@@ -38,6 +38,7 @@ def generate_launch_description():
              parameters=[{
                  "growth_rate": ParameterValue(growth_rate, value_type=float),
                  "min_dist_from_base": 3.0,
+                 "spawn_delay": 10.0,
              }],
              output="screen"),
         Node(package="firefighter_sim", executable="firefighter_mission",
