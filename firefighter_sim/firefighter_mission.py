@@ -41,6 +41,10 @@ class FirefighterMissionNode(Node):
             # Distancia horizontal ao fogo a partir da qual deixa de aproximar
             # e passa a ir para a altura de combate
             "engage_radius": 1.5,
+            # Velocidades (m/s): normal na ronda, no combate e no regresso;
+            # mais rapida a caminho do fogo, depois de o detetar
+            "patrol_speed": 2.0,
+            "approach_speed": 4.0,
         }
         for k, v in defaults.items():
             self.declare_parameter(k, v)
@@ -62,6 +66,8 @@ class FirefighterMissionNode(Node):
         self.hover_margin = g("hover_margin")
         self.approach_margin = g("approach_growth_margin")
         self.engage_radius = g("engage_radius")
+        self.patrol_speed = g("patrol_speed")
+        self.approach_speed = g("approach_speed")
         self.home = (g("home_x"), g("home_y"), g("home_z"))
         self.patrol = self.build_patrol(
             g("x_min"), g("x_max"), g("y_min"), g("y_max"), g("lane_spacing"))
@@ -94,6 +100,8 @@ class FirefighterMissionNode(Node):
         self.goal_pub = self.create_publisher(
             PoseStamped, str(self.get_parameter("goal_pose_topic").value), 10)
         self.warning_pub = self.create_publisher(String, "/fire/warning", 10)
+        # Velocidade pretendida (m/s), lida pelo fake_drone
+        self.speed_pub = self.create_publisher(Float32, "/uav1/mission/speed", 10)
         self.create_subscription(
             PointStamped, str(self.get_parameter("detection_topic").value),
             self.detection_cb, 10)
@@ -238,6 +246,7 @@ class FirefighterMissionNode(Node):
                 self.approach_alt = self.flame_per_m * size + self.hover_margin
                 self.get_logger().info(
                     "Fogo detetado! Ronda interrompida, a aproximar "
+                    f"a {self.approach_speed:.1f} m/s "
                     f"(altitude de aproximacao {self.approach_alt:.1f} m).")
             else:
                 wp = self.patrol[self.wp_idx]
@@ -308,6 +317,13 @@ class FirefighterMissionNode(Node):
         dya = aim[1] - self.drone_pos[1]
         if math.hypot(dxa, dya) > 0.5:
             self.yaw_cmd = math.atan2(dya, dxa)
+
+        # Mais rapido so na aproximacao ao fogo; junto ao fogo (engage e
+        # combate), na ronda e no regresso usa a velocidade normal
+        approaching = (self.state == EXTINGUISH
+                       and not self.engaged and not self.fire_locked)
+        speed = self.approach_speed if approaching else self.patrol_speed
+        self.speed_pub.publish(Float32(data=float(speed)))
 
         self.send_goal(target, self.yaw_cmd)
         self.get_logger().info(

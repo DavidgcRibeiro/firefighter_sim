@@ -13,6 +13,7 @@ def generate_launch_description():
     # Argumentos de launch (podem ser mudados na linha de comandos)
     growth_rate = LaunchConfiguration("growth_rate")
     max_fightable_size = LaunchConfiguration("max_fightable_size")
+    approach_speed = LaunchConfiguration("approach_speed")
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -21,6 +22,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "max_fightable_size", default_value="3.0",
             description="Raio maximo (m) que o drone ainda tenta combater"),
+        DeclareLaunchArgument(
+            "approach_speed", default_value="4.0",
+            description="Velocidade (m/s) a caminho do fogo depois de o detetar"),
 
         Node(package="firefighter_sim", executable="fire_markers",
              name="fire_markers", output="screen"),
@@ -45,6 +49,8 @@ def generate_launch_description():
              parameters=[{
                  "max_fightable_size": ParameterValue(
                      max_fightable_size, value_type=float),
+                 "approach_speed": ParameterValue(
+                     approach_speed, value_type=float),
              }],
              output="screen"),
         Node(package="rviz2", executable="rviz2",

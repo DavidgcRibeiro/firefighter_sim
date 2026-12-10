@@ -3,6 +3,7 @@ import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import PoseStamped
+from std_msgs.msg import Float32
 from firefighter_sim.fire_vision import yaw_from_quat, quat_from_yaw, wrap
 
 
@@ -28,10 +29,19 @@ class FakeDroneNode(Node):
 
         self.create_subscription(
             PoseStamped, "/uav1/mission/target_pose", self.goal_cb, 10)
+        # A missao pode pedir outra velocidade (ex.: mais rapido para o fogo)
+        self.create_subscription(
+            Float32, "/uav1/mission/speed", self.speed_cb, 10)
         self.pub = self.create_publisher(
             Odometry, "/uav1/estimation_manager/odom_main", 10)
         self.create_timer(self.dt, self.step)
         self.get_logger().info(f"FakeDrone ativo ({self.speed} m/s).")
+
+    def speed_cb(self, msg):
+        speed = max(0.1, float(msg.data))
+        if abs(speed - self.speed) > 1e-3:
+            self.get_logger().info(f"Velocidade: {speed:.1f} m/s")
+        self.speed = speed
 
     def goal_cb(self, msg):
         p = msg.pose.position
