@@ -6,7 +6,16 @@ from nav_msgs.msg import Odometry
 from geometry_msgs.msg import Point
 from sensor_msgs.msg import Image
 from std_msgs.msg import Float32
-from firefighter_sim.forest_markers import TREES
+from firefighter_sim.forest_markers import (
+    TREES, OUTER_TREES, BUSHES, BOULDERS)
+
+# Caminho de terra (igual ao forest_markers): (x, y, diametro)
+TRAIL = [
+    (-1.8, -1.8, 1.3), (-1.1, -1.1, 1.2), (-0.5, -0.5, 1.3),
+    (0.0, 1.3, 1.2), (0.3, 2.3, 1.1), (0.9, 3.2, 1.15),
+    (1.7, 4.0, 1.1), (2.6, 4.7, 1.0), (3.5, 5.5, 0.95),
+    (4.3, 6.4, 0.9), (5.0, 7.4, 0.85),
+]
 
 
 class FireCameraNode(Node):
@@ -50,6 +59,21 @@ class FireCameraNode(Node):
     def fire_int_cb(self, msg):
         self.fire_intensity = float(msg.data)
 
+    @staticmethod
+    def _disc(img, wx, wy, view, cx, cy, rx, ry, dark, light):
+        """Pinta uma elipse vista de cima, com sombreado do bordo (dark)
+        para o centro (light). Ignora objetos fora do campo de visao."""
+        dx, dy, half = view
+        if abs(cx - dx) > half + rx or abs(cy - dy) > half + ry:
+            return
+        d = np.hypot((wx - cx) / rx, (wy - cy) / ry)
+        inside = d <= 1.0
+        if not inside.any():
+            return
+        shade = 1.0 - np.clip(d[inside], 0.0, 1.0)
+        for k in range(3):
+            img[..., k][inside] = dark[k] + (light[k] - dark[k]) * shade
+
     def step(self):
         if self.drone_pos is None:
             return
@@ -59,21 +83,55 @@ class FireCameraNode(Node):
         wx = dx + self.U * half
         wy = dy - self.V * half
 
-        # Chao com textura
-        tex = 0.5 + 0.5 * np.sin(wx * 7.0) * np.sin(wy * 6.0)
         img = np.zeros((self.n, self.n, 3), dtype=np.float32)
-        img[..., 0] = 45 + 10 * tex
-        img[..., 1] = 105 + 18 * tex
-        img[..., 2] = 38 + 8 * tex
 
-        # Copas das arvores vistas de cima
-        for _name, x, y, r, _h in TREES:
-            d = np.hypot(wx - x, wy - y)
-            inside = d <= r
-            shade = 1.0 - np.clip(d / r, 0.0, 1.0)
-            img[..., 0] = np.where(inside, 15 + 20 * shade, img[..., 0])
-            img[..., 1] = np.where(inside, 70 + 70 * shade, img[..., 1])
-            img[..., 2] = np.where(inside, 25 + 20 * shade, img[..., 2])
+        # 1. Chao com textura (mais escuro nas encostas)
+        tex = 0.5 + 0.5 * np.sin(wx * 7.0) * np.sin(wy * 6.0)
+        hill = np.clip((np.hypot(wx, wy) - 9.5) / 8.0, 0.0, 1.0)
+        img[..., 0] = 45 + 10 * tex - 12 * hill
+        img[..., 1] = 105 + 18 * tex - 25 * hill
+        img[..., 2] = 38 + 8 * tex - 8 * hill
+
+        view = (dx, dy, half)
+
+        # 2. Caminho de terra
+        for x, y, diam in TRAIL:
+            self._disc(img, wx, wy, view, x, y, diam / 2, diam * 0.425,
+                       (107, 84, 54), (107, 84, 54))
+
+        # 3. Heliporto e tanque de agua
+        for r, col in ((1.45, (97, 82, 56)), (1.10, (56, 61, 69)),
+                       (0.875, (242, 191, 20)), (0.74, (56, 61, 69))):
+            self._disc(img, wx, wy, view, 0.0, 0.0, r, r, col, col)
+        self._disc(img, wx, wy, view, -2.5, -2.5, 1.05, 1.05,
+                   (102, 102, 107), (102, 102, 107))
+        self._disc(img, wx, wy, view, -2.5, -2.5, 0.75, 0.75,
+                   (115, 122, 133), (130, 137, 148))
+        self._disc(img, wx, wy, view, -2.5, -2.5, 0.68, 0.68,
+                   (20, 130, 230), (60, 175, 255))
+
+        # 4. Pedregulhos (cinzento, com sombra/realce)
+        for bx, by, sc in BOULDERS:
+            self._disc(img, wx, wy, view, bx, by, 0.8 * sc, 0.65 * sc,
+                       (82, 71, 46), (82, 71, 46))
+            for ox, oy, rx, ry, dark, light in (
+                    (0.0, 0.0, 0.575, 0.425, (95, 97, 103), (150, 152, 158)),
+                    (0.38, 0.22, 0.375, 0.325, (85, 88, 95), (135, 138, 145)),
+                    (-0.35, -0.18, 0.325, 0.275, (105, 107, 112), (160, 162, 166))):
+                self._disc(img, wx, wy, view, bx + ox * sc, by + oy * sc,
+                           rx * sc, ry * sc, dark, light)
+
+        # 5. Arbustos (verde mais claro que as copas)
+        for _name, x, y, diam, _h in BUSHES:
+            self._disc(img, wx, wy, view, x, y, diam / 2, diam / 2,
+                       (25, 110, 32), (45, 160, 50))
+            self._disc(img, wx, wy, view, x + diam * 0.25, y - diam * 0.15,
+                       diam * 0.375, diam * 0.375, (30, 125, 36), (55, 180, 60))
+
+        # 6. Arvores (centrais + exteriores) - por cima de tudo
+        for _name, x, y, r, _h in TREES + OUTER_TREES:
+            self._disc(img, wx, wy, view, x, y, r, r,
+                       (15, 70, 25), (35, 140, 45))
 
         # Fogo
         detected = False
